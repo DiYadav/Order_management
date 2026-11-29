@@ -13,7 +13,12 @@ from django.db import transaction
 from rest_framework.exceptions import ValidationError
 from rest_framework.permissions import IsAdminUser
 from inventory.models import Inventory
+from rest_framework.pagination import PageNumberPagination
 
+class OrderPagination(PageNumberPagination):
+    page_size=10
+    page_size_query_param="page_size"
+    max_page_size=50
 
 
 class OrderListCreateAPIView(APIView):
@@ -21,7 +26,35 @@ class OrderListCreateAPIView(APIView):
 
     def get(self, request):
         orders = Order.objects.filter(customer=request.user).select_related("customer" ).prefetch_related("items__product")
-        serializer = OrderSerializer(orders,many=True)
+        
+        # Filter by order status
+        order_status = request.query_params.get("status")
+
+        if order_status:
+            orders = orders.filter(status=order_status.upper())
+
+        # Search by order ID
+        order_id = request.query_params.get("order_id")
+
+        if order_id:
+            if not order_id.isdigit():
+                raise ValidationError("Order ID must be a number.")
+            orders = orders.filter(id=order_id)
+
+        # Filter by start date
+        start_date = request.query_params.get("start_date")
+        if start_date:
+            orders = orders.filter(order_date__date__gte=start_date)
+
+        # Filter by end date
+        end_date = request.query_params.get("end_date")
+        if end_date:
+            orders = orders.filter(order_date__date__lte=end_date)
+
+        # Pagination
+        paginator = OrderPagination()
+        paginated_orders = paginator.paginate_queryset(orders,request)
+        serializer = OrderSerializer(paginated_orders,many=True)
         return Response(serializer.data)
 
     def post(self, request):
