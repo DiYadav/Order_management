@@ -4,14 +4,46 @@ from rest_framework.response import Response
 from rest_framework import status
 from .models import Product
 from .serializers import ProductSerializer
+from rest_framework.pagination import PageNumberPagination
 
 
+
+
+class ProductPagination(PageNumberPagination):
+    page_size=10
+    page_size_query_param="page_size"
+    max_page_size=50
 
 
 class ProductListCreateAPIView(APIView):
     def get(self, request):
         products = Product.objects.all()
-        serializer = ProductSerializer(products, many=True)
+
+        # 1. Filter by active status
+        is_active = request.query_params.get("is_active")
+        if is_active is not None:
+            products = products.filter(is_active=is_active.lower() == "true")
+        
+        # 2. Filter by minimum price
+        min_price = request.query_params.get("min_price")
+        if min_price:
+            products = products.filter(price__gte=min_price)
+
+        # 3. Filter by maximum price
+        max_price = request.query_params.get("max_price")
+        if max_price:
+            products = products.filter(price__lte=max_price)
+    
+        # 4. Search by product name
+        search = request.query_params.get("search")
+        if search:
+            products = products.filter(name__icontains=search)
+
+        # 5. Pagination
+        paginator = ProductPagination()
+        paginated_products = paginator.paginate_queryset(products, request)
+
+        serializer = ProductSerializer(paginated_products, many=True)
         return Response(serializer.data)
 
     def post(self, request):
