@@ -14,6 +14,7 @@ from pathlib import Path
 from dotenv import load_dotenv
 load_dotenv()
 import os
+from datetime import timedelta
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -46,7 +47,8 @@ INSTALLED_APPS = [
     'products',
     'inventory',
     'orders',
-    
+
+    "rest_framework_simplejwt.token_blacklist",
 ]
 
 MIDDLEWARE = [
@@ -94,6 +96,29 @@ DATABASES = {
     }
 }
 
+
+REST_FRAMEWORK = {
+    "DEFAULT_AUTHENTICATION_CLASSES": [
+        "rest_framework_simplejwt.authentication.JWTAuthentication",
+    ],
+}
+
+SIMPLE_JWT={
+    # Access token expires after 2 hours
+    "ACCESS_TOKEN_LIFETIME": timedelta(hours=2),
+
+    # Refresh token expires after 7 days
+    "REFRESH_TOKEN_LIFETIME": timedelta(days=7),
+
+    # Rotate refresh tokens when used
+    "ROTATE_REFRESH_TOKENS": True,
+
+    # Blacklist old refresh tokens after rotation
+    "BLACKLIST_AFTER_ROTATION": True,
+
+    # Update last login timestamp
+    "UPDATE_LAST_LOGIN": True,
+    }
 
 # Password validation
 # https://docs.djangoproject.com/en/5.1/ref/settings/#auth-password-validators
