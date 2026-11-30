@@ -13,6 +13,17 @@ class CustomerSerializer(serializers.ModelSerializer):
             "first_name",
             "last_name",
             "phone_number",
+            "password",
         ]
 
         read_only_fields = ["id"]
+
+    def create(self, validated_data):
+        password = validated_data.pop("password")
+
+        customer = Customer.objects.create_user(
+            password=password,
+            **validated_data
+        )
+
+        return customer
