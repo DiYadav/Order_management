@@ -1,3 +1,4 @@
+from django.core.cache import cache
 from django.urls import reverse
 from rest_framework import status
 from rest_framework.test import APITestCase
@@ -6,10 +7,12 @@ from .models import Customer
 
 class CustomerAccountTests(APITestCase):
     def setUp(self):
+        cache.clear()
         self.register_url = reverse("customer-register")
         self.login_url = reverse("customer-login")
         self.logout_url = reverse("customer-logout")
         self.profile_url = reverse("customer-profile")
+        self.change_password_url = reverse("customer-change-password")
         self.refresh_url = reverse("token-refresh")
         self.password = "StrongPass@123"
         self.customer = Customer.objects.create_user(
@@ -19,6 +22,9 @@ class CustomerAccountTests(APITestCase):
             last_name="User",
             phone_number="9876543210",
         )
+
+    def tearDown(self):
+        cache.clear()
 
     def test_registration_hides_password_and_creates_user(self):
         payload = {
@@ -42,7 +48,9 @@ class CustomerAccountTests(APITestCase):
         }
         response = self.client.post(self.register_url, payload, format="json")
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertIn("password", response.data)
+        self.assertFalse(response.data["success"])
+        self.assertIn("message", response.data)
+        self.assertIn("password", response.data["errors"])
 
     def test_login_case_insensitive_and_inactive_guard(self):
         response = self.client.post(
@@ -105,3 +113,83 @@ class CustomerAccountTests(APITestCase):
             format="json",
         )
         self.assertEqual(refresh_resp.status_code, status.HTTP_401_UNAUTHORIZED)
+
+    def test_change_password_and_revokes_outstanding_tokens(self):
+        login_resp = self.client.post(
+            self.login_url,
+            {"email": self.customer.email, "password": self.password},
+            format="json",
+        )
+        access = login_resp.data["access"]
+        refresh = login_resp.data["refresh"]
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {access}")
+
+        # Wrong current password
+        wrong_old = self.client.post(
+            self.change_password_url,
+            {
+                "old_password": "WrongPassword@1",
+                "new_password": "NewStrongPass@456",
+                "confirm_password": "NewStrongPass@456",
+            },
+            format="json",
+        )
+        self.assertEqual(wrong_old.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertFalse(wrong_old.data["success"])
+
+        # Mismatched confirmation
+        mismatch = self.client.post(
+            self.change_password_url,
+            {
+                "old_password": self.password,
+                "new_password": "NewStrongPass@456",
+                "confirm_password": "DifferentPass@789",
+            },
+            format="json",
+        )
+        self.assertEqual(mismatch.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # Valid change updates password and blacklists old refresh token
+        success_resp = self.client.post(
+            self.change_password_url,
+            {
+                "old_password": self.password,
+                "new_password": "NewStrongPass@456",
+                "confirm_password": "NewStrongPass@456",
+            },
+            format="json",
+        )
+        self.assertEqual(success_resp.status_code, status.HTTP_200_OK)
+
+        self.client.credentials()
+        self.assertEqual(
+            self.client.post(
+                self.refresh_url, {"refresh": refresh}, format="json"
+            ).status_code,
+            status.HTTP_401_UNAUTHORIZED,
+        )
+        self.assertEqual(
+            self.client.post(
+                self.login_url,
+                {"email": self.customer.email, "password": "NewStrongPass@456"},
+                format="json",
+            ).status_code,
+            status.HTTP_200_OK,
+        )
+
+    def test_auth_rate_limiting_returns_429(self):
+        for _ in range(10):
+            resp = self.client.post(
+                self.login_url,
+                {"email": self.customer.email, "password": "WrongPassword"},
+                format="json",
+            )
+            self.assertEqual(resp.status_code, status.HTTP_401_UNAUTHORIZED)
+
+        throttled = self.client.post(
+            self.login_url,
+            {"email": self.customer.email, "password": "WrongPassword"},
+            format="json",
+        )
+        self.assertEqual(throttled.status_code, status.HTTP_429_TOO_MANY_REQUESTS)
+        self.assertFalse(throttled.data["success"])

@@ -1,10 +1,12 @@
 from rest_framework import generics, status
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
+from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 from rest_framework_simplejwt.tokens import RefreshToken
 from .models import Customer
 from .serializers import (
+    ChangePasswordSerializer,
     CustomerProfileSerializer,
     CustomerSerializer,
     LogoutSerializer,
@@ -15,10 +17,14 @@ class CustomerRegistrationAPIView(generics.CreateAPIView):
     queryset = Customer.objects.all()
     serializer_class = CustomerSerializer
     permission_classes = [AllowAny]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "auth"
 
 
 class CustomerLoginAPIView(APIView):
     permission_classes = [AllowAny]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "auth"
 
     def post(self, request):
         email = request.data.get("email")
@@ -26,7 +32,11 @@ class CustomerLoginAPIView(APIView):
 
         if not email or not password:
             return Response(
-                {"error": "Email and password are required."},
+                {
+                    "success": False,
+                    "message": "Email and password are required.",
+                    "errors": {"detail": "Email and password are required."},
+                },
                 status=status.HTTP_400_BAD_REQUEST
             )
 
@@ -34,13 +44,21 @@ class CustomerLoginAPIView(APIView):
 
         if customer is None or not customer.check_password(password):
             return Response(
-                {"error": "Invalid email or password."},
+                {
+                    "success": False,
+                    "message": "Invalid email or password.",
+                    "errors": {"detail": "Invalid email or password."},
+                },
                 status=status.HTTP_401_UNAUTHORIZED
             )
 
         if not customer.is_active:
             return Response(
-                {"error": "This account is inactive."},
+                {
+                    "success": False,
+                    "message": "This account is inactive.",
+                    "errors": {"detail": "This account is inactive."},
+                },
                 status=status.HTTP_403_FORBIDDEN
             )
 
@@ -77,4 +95,22 @@ class CustomerLogoutAPIView(APIView):
         return Response(
             {"message": "Logout successful."},
             status=status.HTTP_200_OK
+        )
+
+
+class ChangePasswordAPIView(APIView):
+    permission_classes = [IsAuthenticated]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "auth"
+
+    def post(self, request):
+        serializer = ChangePasswordSerializer(
+            data=request.data,
+            context={"request": request},
+        )
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        return Response(
+            {"message": "Password changed successfully."},
+            status=status.HTTP_200_OK,
         )
